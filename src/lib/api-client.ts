@@ -293,8 +293,7 @@ export async function joinScorecard(shareCode: string, options?: { playerName?: 
   );
 }
 
-export async function getLiveScorecard(id: string, since?: string) {
-  const qs = since ? `?since=${encodeURIComponent(since)}` : "";
+export async function getLiveScorecard(id: string, signal?: AbortSignal) {
   return api<{
     scorecard: Scorecard;
     players: ScorecardPlayer[];
@@ -303,7 +302,7 @@ export async function getLiveScorecard(id: string, since?: string) {
     cells: TemplateCell[];
     selected_rule_keys: string[];
     last_updated: string;
-  }>(`/api/scores/${id}/live${qs}`);
+  }>(`/api/scores/${id}/live`, { signal });
 }
 
 export async function updateMyCells(

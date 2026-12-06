@@ -4,11 +4,14 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { HiOutlineChartBar } from "react-icons/hi";
 import { useAuth } from "@/components/AuthProvider";
+import HeadToHead from "@/components/HeadToHead";
+import PlayerCountFilter from "@/components/PlayerCountFilter";
 import PlayerNameGroups from "@/components/PlayerNameGroups";
-import { formatScore, formatWinRate, ScoreTrend, WinsChart } from "@/components/StatisticsCharts";
+import { formatScore, formatWinRate, formatWinsVsExpected, ScoreTrend, WinsChart } from "@/components/StatisticsCharts";
 import { deletePlayerNameGroup, getStatisticsHistory, getTemplate, savePlayerNameGroup } from "@/lib/api-client";
 import { getAllGuestData } from "@/lib/guest-store";
-import type { PlayerNameGroup } from "@/lib/player-names";
+import { cleanPlayerName, type PlayerNameGroup } from "@/lib/player-names";
+import type { UserProfile } from "@/lib/player-profile";
 import { applyPlayerNameGroups, buildStatistics, summarizePlayers, summarizeScores, type ScoredGame, type StatisticsHistory } from "@/lib/statistics";
 
 const guestGroupsKey = "guest_player_name_groups";
@@ -57,16 +60,40 @@ function Summary({ items }: { items: { label: string; value: string | number }[]
   );
 }
 
-function Statistics({ games }: { games: ScoredGame[] }) {
-  const [gameId, setGameId] = useState("");
-  const [playerKey, setPlayerKey] = useState("");
+function Statistics({ games, groups, profile }: { games: ScoredGame[]; groups: PlayerNameGroup[]; profile: UserProfile | null }) {
+  const [selectedGameId, setGameId] = useState<string>();
+  const [selectedPlayerKey, setPlayerKey] = useState<string>();
   const [scoreGameId, setScoreGameId] = useState("");
+  const [showComparison, setShowComparison] = useState(false);
+  const [playerCount, setPlayerCount] = useState(0);
+  const [adjustForPlayerCount, setAdjustForPlayerCount] = useState(false);
 
   const templates = useMemo(() => {
     const names = new Map(games.map(game => [game.templateId, game.templateName]));
     return Array.from(names).sort((a, b) => a[1].localeCompare(b[1]));
   }, [games]);
-  const filteredGames = useMemo(() => games.filter(game => !gameId || game.templateId === gameId), [games, gameId]);
+  const playerNames = useMemo(() =>
+    new Map(games.flatMap(game => game.players.map(({ key, name }) => [key, name] as const))), [games]);
+  const defaultPlayerKey = useMemo(() => {
+    if (!profile) return;
+    const sources = [
+      JSON.stringify(["account", profile.id]),
+      JSON.stringify(["name", cleanPlayerName(profile.player_name).toLowerCase(), 1]),
+    ];
+    for (const source of sources) {
+      const group = groups.find(group => group.sources.includes(source));
+      if (group && playerNames.has(`group:${group.id}`)) return `group:${group.id}`;
+      if (playerNames.has(source)) return source;
+    }
+  }, [profile, groups, playerNames]);
+  const playerKey = selectedPlayerKey === "" || (selectedPlayerKey && playerNames.has(selectedPlayerKey))
+    ? selectedPlayerKey : defaultPlayerKey;
+  const playerGames = useMemo(() => playerKey
+    ? games.filter(game => game.players.some(result => result.key === playerKey)) : games, [games, playerKey]);
+  const gameId = selectedGameId ?? playerGames.at(-1)?.templateId ?? "";
+  const templateGames = useMemo(() => games.filter(game => !gameId || game.templateId === gameId), [games, gameId]);
+  const filteredGames = useMemo(() => playerCount ? templateGames.filter(game => game.playerCount === playerCount) : templateGames,
+    [templateGames, playerCount]);
   const players = useMemo(() => summarizePlayers(filteredGames), [filteredGames]);
   const player = players.find(player => player.key === playerKey);
   const viewGames = player ? filteredGames.filter(game => game.players.some(result => result.key === player.key)) : filteredGames;
@@ -79,7 +106,9 @@ function Statistics({ games }: { games: ScoredGame[] }) {
   const summary = player ? [
     { label: "Games with scores", value: player.games },
     { label: "Wins", value: player.outcomes.win },
-    { label: "Win rate", value: formatWinRate(player.winRate) },
+    adjustForPlayerCount
+      ? { label: "Wins vs. expected", value: formatWinsVsExpected(player.winsVsExpected) }
+      : { label: "Win rate", value: formatWinRate(player.winRate) },
     { label: "Ties", value: player.outcomes.tie },
   ] : [
     { label: "Games with scores", value: viewGames.length },
@@ -94,29 +123,79 @@ function Statistics({ games }: { games: ScoredGame[] }) {
   ] : players.filter(player => player.winRate !== undefined).map(player => ({
     key: player.key, label: player.name, value: player.outcomes.win,
   }));
+  const adjustedBars = players.flatMap(player => player.winsVsExpected === undefined ? [] : [{
+    key: player.key, label: player.name, value: player.winsVsExpected,
+  }]).sort((a, b) => b.value - a.value);
+  const showAdjustedChart = adjustForPlayerCount && !player;
+
+  function selectPlayer(key: string) {
+    setPlayerKey(key);
+    if (selectedGameId === undefined) setPlayerCount(0);
+  }
+
+  const viewOptions = (
+    <div className="flex flex-wrap gap-1" role="group" aria-label="Statistics view">
+      <button type="button" aria-pressed={!showComparison} className={!showComparison ? "btn-secondary" : "btn-ghost"} onClick={() => setShowComparison(false)}>Overview</button>
+      <button type="button" aria-pressed={showComparison} className={showComparison ? "btn-secondary" : "btn-ghost"} onClick={() => setShowComparison(true)}>Head-to-head</button>
+    </div>
+  );
+
+  if (showComparison) {
+    return <div className="space-y-4">{viewOptions}<HeadToHead games={games} initialPlayerKey={playerKey || defaultPlayerKey || ""} /></div>;
+  }
+
+  const filters = (
+    <div className="card grid gap-3 p-4 sm:grid-cols-3">
+      <label className="min-w-0 text-sm font-semibold text-slate-700">
+        Game
+        <select className="input-field mt-1" value={gameId} onChange={event => {
+          setGameId(event.target.value);
+          setScoreGameId("");
+          setPlayerCount(0);
+        }}>
+          <option value="">All games</option>
+          {templates.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>
+      <label className="min-w-0 text-sm font-semibold text-slate-700">
+        Player
+        <select className="input-field mt-1" value={playerKey ?? "choose-player"} onChange={event => selectPlayer(event.target.value)}>
+          <option value="choose-player" disabled>Choose a player</option>
+          <option value="">All players</option>
+          {Array.from(playerNames).sort((a, b) => a[1].localeCompare(b[1])).map(([key, name]) =>
+            <option key={key} value={key}>{name}</option>)}
+        </select>
+      </label>
+      <PlayerCountFilter games={templateGames} value={playerCount} onChange={setPlayerCount} />
+      <label className="flex items-center gap-2 text-sm font-medium text-slate-700 sm:col-span-3">
+        <input type="checkbox" className="accent-indigo-600" checked={adjustForPlayerCount}
+          onChange={event => setAdjustForPlayerCount(event.target.checked)} />
+        Adjust wins for player count
+      </label>
+      {adjustForPlayerCount && (
+        <p className="text-xs leading-relaxed text-slate-500 sm:col-span-3">
+          Expected wins add 1 ÷ player count for each ranked game. First-place ties split one win. A result of 1× matches the equal-chance baseline.
+        </p>
+      )}
+    </div>
+  );
+
+  if (!player && playerKey !== "") {
+    return (
+      <div className="space-y-4">
+        {viewOptions}
+        {filters}
+        <div className="empty-state">
+          <p className="empty-state-title">{playerKey ? "No scores for this player with these filters" : "Choose a player to view their statistics"}</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
-      <div className="card grid gap-3 p-4 sm:grid-cols-2">
-        <label className="min-w-0 text-sm font-semibold text-slate-700">
-          Game
-          <select className="input-field mt-1" value={gameId} onChange={event => {
-            setGameId(event.target.value);
-            setScoreGameId("");
-          }}>
-            <option value="">All games</option>
-            {templates.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </select>
-        </label>
-        <label className="min-w-0 text-sm font-semibold text-slate-700">
-          Player
-          <select className="input-field mt-1" value={player?.key ?? ""} onChange={event => setPlayerKey(event.target.value)}>
-            <option value="">All players</option>
-            {[...players].sort((a, b) => a.name.localeCompare(b.name)).map(player => <option key={player.key} value={player.key}>{player.name}</option>)}
-          </select>
-        </label>
-      </div>
-
+      {viewOptions}
+      {filters}
       <Summary items={summary} />
 
       <div className="grid gap-4 lg:grid-cols-5">
@@ -150,10 +229,11 @@ function Statistics({ games }: { games: ScoredGame[] }) {
         </section>
 
         <section className="card min-w-0 p-4 sm:p-5 lg:col-span-2" aria-labelledby="wins-heading">
-          <h2 id="wins-heading" className="font-bold text-slate-900">{player ? `${player.name}’s results` : "Wins by player"}</h2>
+          <h2 id="wins-heading" className="font-bold text-slate-900">{player ? `${player.name}’s results` : showAdjustedChart ? "Wins vs. expected" : "Wins by player"}</h2>
           <p className="text-sm text-slate-500">{player ? "Wins, losses, and ties" : "Select a player to see their record"}</p>
-          {(player ? player.winRate !== undefined : outcomes.length > 0)
-            ? <WinsChart bars={outcomes} onSelect={player ? undefined : setPlayerKey} />
+          {(player ? player.winRate !== undefined : (showAdjustedChart ? adjustedBars : outcomes).length > 0)
+            ? <WinsChart bars={showAdjustedChart ? adjustedBars : outcomes} onSelect={player ? undefined : selectPlayer}
+              formatValue={showAdjustedChart ? formatWinsVsExpected : undefined} />
             : <p className="py-12 text-center text-sm text-slate-500">No ranked results in this view.</p>}
         </section>
       </div>
@@ -166,7 +246,7 @@ function Statistics({ games }: { games: ScoredGame[] }) {
               <thead className="bg-slate-50 text-xs text-slate-600">
                 <tr>
                   <th scope="col" className="px-4 py-3 sm:px-5">Player</th>
-                  {["Games", "Wins", "Losses", "Ties", "Win rate", ...(gameId ? ["Average", "Lowest", "Highest"] : [])].map(label => (
+                  {["Games", "Wins", "Losses", "Ties", "Win rate", ...(adjustForPlayerCount ? ["Wins vs. expected"] : []), ...(gameId ? ["Average", "Lowest", "Highest"] : [])].map(label => (
                     <th key={label} scope="col" className="px-3 py-3 text-right last:pr-4 sm:last:pr-5">{label}</th>
                   ))}
                 </tr>
@@ -175,9 +255,10 @@ function Statistics({ games }: { games: ScoredGame[] }) {
                 {players.map(player => (
                   <tr key={player.key}>
                     <th scope="row" className="whitespace-normal px-4 py-3 sm:px-5">
-                      <button type="button" className="break-words text-left font-semibold text-indigo-700 hover:underline" onClick={() => setPlayerKey(player.key)}>{player.name}</button>
+                      <button type="button" className="break-words text-left font-semibold text-indigo-700 hover:underline" onClick={() => selectPlayer(player.key)}>{player.name}</button>
                     </th>
                     {[player.games, player.outcomes.win, player.outcomes.loss, player.outcomes.tie, formatWinRate(player.winRate),
+                      ...(adjustForPlayerCount ? [formatWinsVsExpected(player.winsVsExpected)] : []),
                       ...(gameId ? [formatScore(player.scores.average), formatScore(player.scores.min), formatScore(player.scores.max)] : [])].map((value, index) => (
                       <td key={index} className="px-3 py-3 text-right tabular-nums text-slate-700 last:pr-4 sm:last:pr-5">{value}</td>
                     ))}
@@ -262,7 +343,7 @@ export default function StatisticsPage() {
           <p className="empty-state-title">Couldn’t load statistics</p>
           <button type="button" className="btn-secondary mt-2" onClick={() => setAttempt(attempt + 1)}>Try again</button>
         </div>
-      ) : games?.length ? <Statistics key={source} games={games} /> : (
+      ) : games?.length ? <Statistics key={source} games={games} groups={result.groups} profile={guest ? null : user} /> : (
         <div className="empty-state">
           <div className="empty-state-icon"><HiOutlineChartBar className="h-6 w-6 text-indigo-600" /></div>
           <p className="empty-state-title">No scores to chart yet</p>

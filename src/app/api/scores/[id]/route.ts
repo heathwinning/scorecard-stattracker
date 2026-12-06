@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserFromCookies } from "@/lib/auth";
 import { getDB, queryFirst, queryAll, execute, uuid } from "@/lib/db";
+import { cleanPlayerName } from "@/lib/player-names";
 
 export const runtime = "edge";
 
@@ -174,9 +175,10 @@ export async function PUT(
          player_name = excluded.player_name,
          sort_order = excluded.sort_order`
     );
-    const playerBatch = players.map((p: Record<string, unknown>, i: number) =>
-      playerStmt.bind((p.id as string) || uuid(), params.id, (p.player_name as string) || `Player ${i + 1}`, i)
-    );
+    const playerBatch = players.map((p: Record<string, unknown>, i: number) => {
+      const name = typeof p.player_name === "string" ? cleanPlayerName(p.player_name) : "";
+      return playerStmt.bind((p.id as string) || uuid(), params.id, name || `Player ${i + 1}`, i);
+    });
     await db.batch(playerBatch);
 
     // Remove players no longer in the array (doesn't cascade because we upserted first)

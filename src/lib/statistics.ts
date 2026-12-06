@@ -15,6 +15,7 @@ type StatisticsPlayer = ScorecardPlayer & { account_id?: string | null };
 type StatisticsScorecard = Pick<Scorecard, "id" | "title" | "template_id" | "template_name" | "game_date"> & {
   cells?: TemplateCell[];
   restricted_results?: number;
+  roster_hidden?: number;
 };
 
 export type Outcome = "win" | "loss" | "tie";
@@ -32,6 +33,7 @@ export interface ScoredGame {
   date: string;
   templateId: string;
   templateName: string;
+  playerCount: number | null;
   players: PlayerResult[];
 }
 
@@ -39,6 +41,11 @@ const totalKeys = new Set(["total_score", "total_points", "total_vp", "grand_tot
 const specialScoreKeys = new Map([["spades", "round_score"], ["poker", "net"]]);
 const lowScoreGames = new Set(["uno", "phase10", "golf", "rummy", "liverpool-rummy"]);
 const winningTargets = new Map([["cribbage", 121], ["catan", 10], ["euchre", 10]]);
+
+function compareScores(templateId: string, score: number, opponentScore: number): Outcome {
+  if (score === opponentScore) return "tie";
+  return (lowScoreGames.has(templateId) ? score < opponentScore : score > opponentScore) ? "win" : "loss";
+}
 
 function groupBy<T>(items: T[], keyFor: (item: T) => string): Map<string, T[]> {
   const groups = new Map<string, T[]>();
@@ -122,8 +129,8 @@ function scoreGame(card: StatisticsScorecard, players: StatisticsPlayer[], value
   if (!results.length) return;
 
   if (!card.restricted_results && results.length > 1 && results.length === players.length && card.template_id !== "poker") {
-    const best = results.reduce((best, player) => lowScoreGames.has(card.template_id)
-      ? Math.min(best, player.score) : Math.max(best, player.score), results[0].score);
+    const best = results.reduce((best, player) => compareScores(card.template_id, player.score, best) === "win"
+      ? player.score : best, results[0].score);
     if (best >= (winningTargets.get(card.template_id) ?? -Infinity)) {
       const tied = results.filter(player => player.score === best).length > 1;
       for (const player of results) player.outcome = player.score === best ? (tied ? "tie" : "win") : "loss";
@@ -134,6 +141,7 @@ function scoreGame(card: StatisticsScorecard, players: StatisticsPlayer[], value
     title: card.title,
     templateId: card.template_id,
     templateName: card.template_name || "Game",
+    playerCount: card.roster_hidden ? null : players.length,
     date: card.game_date,
     players: results,
   };
@@ -168,6 +176,23 @@ export function buildStatistics(history: StatisticsHistory): ScoredGame[] {
   }).sort((a, b) => Date.parse(a.date) - Date.parse(b.date) || a.id.localeCompare(b.id));
 }
 
+export function comparePlayers(games: ScoredGame[], firstKey: string, secondKey: string) {
+  const outcomes = { win: 0, loss: 0, tie: 0 };
+  const matches = [];
+  if (firstKey !== secondKey && firstKey && secondKey) {
+    for (const game of games) {
+      const first = game.players.find(player => player.key === firstKey);
+      const second = game.players.find(player => player.key === secondKey);
+      // Only compare games whose results are available to this viewer.
+      if (!first?.outcome || !second?.outcome) continue;
+      const outcome = compareScores(game.templateId, first.score, second.score);
+      outcomes[outcome]++;
+      matches.push({ game, first, second, outcome });
+    }
+  }
+  return { matches, outcomes };
+}
+
 export function summarizeScores(players: PlayerResult[]) {
   let total = 0;
   let min = Infinity;
@@ -181,16 +206,28 @@ export function summarizeScores(players: PlayerResult[]) {
 }
 
 export function summarizePlayers(games: ScoredGame[]) {
-  const players = groupBy(games.flatMap(game => game.players), player => player.key);
+  const players = groupBy(games.flatMap(game => {
+    const tied = game.players.filter(player => player.outcome === "tie").length;
+    return game.players.map(player => ({
+      ...player,
+      expectedWins: player.outcome && game.playerCount ? 1 / game.playerCount : 0,
+      winShare: player.outcome === "win" ? 1 : player.outcome === "tie" ? 1 / tied : 0,
+    }));
+  }), player => player.key);
   return Array.from(players, ([key, entries]) => {
     const outcomes = { win: 0, loss: 0, tie: 0 };
+    let expectedWins = 0;
+    let winShares = 0;
     for (const player of entries) {
       if (player.outcome) outcomes[player.outcome]++;
+      expectedWins += player.expectedWins;
+      winShares += player.winShare;
     }
     const decided = outcomes.win + outcomes.loss + outcomes.tie;
     return {
       key, name: entries[entries.length - 1].name, games: entries.length, outcomes,
       winRate: decided ? outcomes.win / decided : undefined,
+      winsVsExpected: expectedWins > 0 ? winShares / expectedWins : undefined,
       scores: summarizeScores(entries)!,
     };
   }).sort((a, b) => b.outcomes.win - a.outcomes.win || b.games - a.games || a.name.localeCompare(b.name));

@@ -11,6 +11,7 @@ const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short"
 
 export const formatScore = (score: number) => number.format(score);
 export const formatWinRate = (rate?: number) => rate === undefined ? "—" : `${Math.round(rate * 100)}%`;
+export const formatWinsVsExpected = (ratio?: number) => ratio === undefined ? "—" : `${formatScore(ratio)}×`;
 const formatDate = (value: string) => Number.isFinite(Date.parse(value)) ? date.format(new Date(value)) : "Unknown date";
 
 export interface ScorePoint {
@@ -89,7 +90,11 @@ export function ScoreTrend({ points, individual }: { points: ScorePoint[]; indiv
   );
 }
 
-export function WinsChart({ bars, onSelect }: { bars: { key: string; label: string; value: number }[]; onSelect?: (key: string) => void }) {
+export function WinsChart({ bars, onSelect, formatValue = formatScore }: {
+  bars: { key: string; label: string; value: number }[];
+  onSelect?: (key: string) => void;
+  formatValue?: (value: number) => string;
+}) {
   const max = bars.reduce((max, bar) => Math.max(max, bar.value), 1);
   return (
     <ul className="mt-5 max-h-72 space-y-3 overflow-y-auto">
@@ -101,7 +106,7 @@ export function WinsChart({ bars, onSelect }: { bars: { key: string; label: stri
           <div aria-hidden="true" className="h-2.5 overflow-hidden rounded-full bg-slate-100">
             <div className="h-full rounded-full bg-indigo-600" style={{ width: `${bar.value / max * 100}%` }} />
           </div>
-          <span className="min-w-5 text-right font-semibold tabular-nums text-slate-900">{bar.value}</span>
+          <span className="min-w-5 text-right font-semibold tabular-nums text-slate-900">{formatValue(bar.value)}</span>
         </li>
       ))}
     </ul>

@@ -1,6 +1,6 @@
 # Visual Testing
 
-For visual checks, use a persistent headed Playwright/Chrome window that the user can see. Do not use headless browser automation unless the user explicitly asks for it.
+For visual checks, use a visible tab in the Codex in-app browser (`iab`). Keep browser work inside Codex. Never launch or foreground a standalone browser. Use headless browser automation only if the user explicitly requests it.
 
 # Local Development and Deployment
 

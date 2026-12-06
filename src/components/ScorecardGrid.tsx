@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { TemplateCell, ScorecardPlayer, CellValue } from "@/lib/api-client";
+import { cleanPlayerName } from "@/lib/player-names";
 import { computeFormulaResults } from "@/lib/scorecard-formulas";
 import { HiOutlineLockClosed, HiOutlineLockOpen, HiOutlineX } from "react-icons/hi";
 
@@ -77,7 +78,7 @@ export default function ScorecardGrid({
   const valuesRef = useRef(values);
   valuesRef.current = values;
   const tableRef = useRef<HTMLTableElement>(null);
-  const initializedDefaultEntriesRef = useRef(new Set<string>());
+  const initializedListsRef = useRef(new Set<string>());
   const [entryToFocus, setEntryToFocus] = useState<string | null>(null);
 
   const isPreview = players.length === 0;
@@ -210,8 +211,8 @@ export default function ScorecardGrid({
   }, [onCellDelete, onValuesChange, onPersist]);
 
   const renamePlayer = useCallback((playerId: string, name: string) => {
-    if (!name.trim() || !onPlayersChange) return;
-    onPlayersChange(players.map(p => p.id === playerId ? { ...p, player_name: name.trim() } : p));
+    if (!onPlayersChange) return;
+    onPlayersChange(players.map(p => p.id === playerId ? { ...p, player_name: name } : p));
     onMetadataPersist?.();
   }, [players, onPlayersChange, onMetadataPersist]);
 
@@ -303,6 +304,7 @@ export default function ScorecardGrid({
   useEffect(() => {
     if (isPreview || readOnly) return;
 
+    const populatedLists = new Set(values.map(value => vKey(value.template_cell_id, value.player_id || "")));
     sortedCells.forEach(cell => {
       const config = (cell.config_json || {}) as Record<string, unknown>;
       const defaultEntries = Number(config.default_entries) || 0;
@@ -312,19 +314,12 @@ export default function ScorecardGrid({
       players.forEach(player => {
         if (!player.id || !canEditPlayer(player.id)) return;
 
+        const listKey = vKey(cell.id!, player.id);
+        if (initializedListsRef.current.has(listKey)) return;
+        initializedListsRef.current.add(listKey);
+        if (populatedLists.has(listKey)) return;
         for (let entryIndex = 0; entryIndex < defaultEntries; entryIndex += 1) {
-          const entryKey = String(entryIndex);
-          const entryId = `${cell.id}:${player.id}:${entryKey}`;
-          const hasEntry = values.some(value =>
-            value.template_cell_id === cell.id
-            && (value.player_id || "") === player.id
-            && (value.entry_key || "") === entryKey
-          );
-
-          if (!hasEntry && !initializedDefaultEntriesRef.current.has(entryId)) {
-            initializedDefaultEntriesRef.current.add(entryId);
-            commit(cell, player.id, String(config.default ?? ""), entryKey);
-          }
+          commit(cell, player.id, String(config.default ?? ""), String(entryIndex));
         }
       });
     });
@@ -585,15 +580,22 @@ function PlayerHeaderCell({ player, canEdit, canRemove, onCommit, onRemove, onEd
   const [local, setLocal] = useState(player.player_name);
   const [savedNames, setSavedNames] = useState<string[]>([]);
   const [isOpen, setIsOpen] = useState(false);
+  const [hasTyped, setHasTyped] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const filteredNames = savedNames.filter(name => name.toLocaleLowerCase().includes(local.trim().toLocaleLowerCase()));
+  const query = hasTyped ? cleanPlayerName(local).toLowerCase() : "";
+  const filteredNames = savedNames.filter(name => name.toLowerCase().includes(query));
 
   useEffect(() => {
     if (document.activeElement !== inputRef.current) setLocal(player.player_name);
   }, [player.player_name]);
 
-  const selectName = (name: string) => {
-    setLocal(name);
+  const commitName = (value: string) => {
+    const name = cleanPlayerName(value);
+    setLocal(name || player.player_name);
+    if (name) {
+      saveRecentPlayerName(name);
+      if (name !== player.player_name) onCommit(name);
+    }
     setIsOpen(false);
     setActiveIndex(-1);
   };
@@ -608,7 +610,7 @@ function PlayerHeaderCell({ player, canEdit, canRemove, onCommit, onRemove, onEd
     } else if (event.key === "Enter") {
       if (isOpen && activeIndex >= 0 && filteredNames[activeIndex]) {
         event.preventDefault();
-        selectName(filteredNames[activeIndex]);
+        commitName(filteredNames[activeIndex]);
       } else {
         event.currentTarget.blur();
       }
@@ -634,23 +636,21 @@ function PlayerHeaderCell({ player, canEdit, canRemove, onCommit, onRemove, onEd
         data-player-name-input=""
         className="sg-player-input"
         onFocus={() => {
-          setSavedNames(getSavedPlayerNames());
+          setSavedNames(getSavedPlayerNames().reverse());
+          setHasTyped(false);
           setActiveIndex(-1);
           setIsOpen(true);
           onEditingChange?.(true);
           inputRef.current?.select();
         }}
-        onChange={e => { setLocal(e.target.value); setActiveIndex(-1); setIsOpen(true); }}
-        onBlur={e => {
-          const name = e.currentTarget.value.trim();
-          if (name) {
-            saveRecentPlayerName(name);
-            onCommit(name);
-          } else {
-            setLocal(player.player_name);
-          }
-          setIsOpen(false);
+        onChange={e => {
+          setLocal(e.target.value);
+          setHasTyped(true);
           setActiveIndex(-1);
+          setIsOpen(true);
+        }}
+        onBlur={e => {
+          commitName(e.currentTarget.value);
           onEditingChange?.(false);
         }}
         onKeyDown={handleKeyDown}
@@ -665,7 +665,7 @@ function PlayerHeaderCell({ player, canEdit, canRemove, onCommit, onRemove, onEd
               aria-selected={index === activeIndex}
               className={`sg-player-option ${index === activeIndex ? "is-active" : ""}`}
               onPointerDown={event => event.preventDefault()}
-              onClick={() => selectName(name)}
+              onClick={() => commitName(name)}
             >
               {name}
             </li>
@@ -683,18 +683,29 @@ function PlayerHeaderCell({ player, canEdit, canRemove, onCommit, onRemove, onEd
   );
 }
 
+const numberedPlayerName = /^Player \d+$/i;
+
 function saveRecentPlayerName(name: string) {
-  if (typeof window === "undefined") return;
+  if (numberedPlayerName.test(name)) return;
   const names = getSavedPlayerNames();
-  const withoutDuplicate = names.filter(saved => saved.toLocaleLowerCase() !== name.toLocaleLowerCase());
+  const withoutDuplicate = names.filter(saved => saved.toLowerCase() !== name.toLowerCase());
   localStorage.setItem("scorecard_player_names", JSON.stringify([...withoutDuplicate, name].slice(-100)));
 }
 
 function getSavedPlayerNames(): string[] {
-  if (typeof window === "undefined") return [];
   try {
     const names = JSON.parse(localStorage.getItem("scorecard_player_names") || "[]");
-    return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
+    if (!Array.isArray(names)) return [];
+    const uniqueNames = new Map<string, string>();
+    for (const value of names) {
+      if (typeof value !== "string") continue;
+      const name = cleanPlayerName(value);
+      if (!name || numberedPlayerName.test(name)) continue;
+      const key = name.toLowerCase();
+      uniqueNames.delete(key);
+      uniqueNames.set(key, name);
+    }
+    return Array.from(uniqueNames.values());
   } catch {
     return [];
   }

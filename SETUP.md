@@ -92,6 +92,10 @@ GitHub Actions will:
 3. Seed default templates
 4. Deploy to Cloudflare Pages
 
+### Upgrading a legacy D1 database
+
+Fresh databases support list fields through `database/schema.sql`. If an older database already has `cell_values.entry_key` but its `template_cells` definition lacks `input:list`, apply `database/migrations/007_add_list_cell_type.sql` once before deploying. Verify the saved score count against a backup or database copy. This migration is outside the recurring deploy workflow.
+
 ## Local Development
 
 ```bash

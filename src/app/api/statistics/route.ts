@@ -25,6 +25,7 @@ export async function GET(request: NextRequest) {
   const [cards, players, values, templates, groups, members] = await db.batch([
     db.prepare(`${accessible}
       SELECT s.id, s.title, s.game_date, s.template_id, t.name AS template_name, l.cells_json,
+        access.own_only AS roster_hidden,
         (access.own_only OR (access.hide_entries AND EXISTS (
           SELECT 1 FROM cell_values v
           WHERE v.scorecard_id = s.id AND v.is_hidden = 1 AND v.player_id IS NOT access.own_slot

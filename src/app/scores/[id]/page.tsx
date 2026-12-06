@@ -2,7 +2,7 @@
 
 export const runtime = 'edge';
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import {
@@ -20,10 +20,17 @@ import Link from "next/link";
 import toast from "react-hot-toast";
 import { HiOutlineCog, HiOutlineClipboardCopy, HiOutlineShare, HiOutlineTrash, HiOutlineLockClosed } from "react-icons/hi";
 
+type CellAddress = { template_cell_id: string; player_id: string; entry_key: string };
+type CellWrite = CellAddress & { value: string; is_hidden: number };
+
+function cellValueKey(value: Pick<CellValue, "template_cell_id" | "player_id" | "entry_key">) {
+  return `${value.template_cell_id}:${value.player_id || ""}:${value.entry_key || ""}`;
+}
+
 export default function ScorecardDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { user, isGuest } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const id = params.id as string;
 
   const [scorecardId, setScorecardId] = useState<string>(id);
@@ -43,7 +50,6 @@ export default function ScorecardDetailPage() {
   const [shareCode, setShareCode] = useState<string | null>(null);
   const [isOwner, setIsOwner] = useState(false);
   const [myPlayerSlotId, setMyPlayerSlotId] = useState<string | null>(null);
-  const [participants, setParticipants] = useState<ScorecardParticipant[]>([]);
   const [loading, setLoading] = useState(true);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [liveMode, setLiveMode] = useState(false);
@@ -53,28 +59,27 @@ export default function ScorecardDetailPage() {
   const [privatePlayerScores, setPrivatePlayerScores] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const lastUpdatedRef = useRef<string>("");
-  const pollRef = useRef<ReturnType<typeof setInterval>>();
+  const pollRef = useRef<AbortController>();
   const metadataPersistTimerRef = useRef<ReturnType<typeof setTimeout>>();
-  const cellFlushTimerRef = useRef<ReturnType<typeof setTimeout>>();
-  const pendingCellsRef = useRef(new Map<string, {
-    template_cell_id: string; player_id: string; entry_key: string; value: string; is_hidden: number;
-  }>());
+  const cellSaves = useMemo(() => ({
+    pending: new Map<string, CellAddress | CellWrite>(),
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    flushing: false,
+    version: 0,
+  }), [scorecardId]);
+  const currentCellSaves = useRef(cellSaves);
+  currentCellSaves.current = cellSaves;
   const playersRef = useRef(players);
   const valuesRef = useRef(values);
-  const participantsRef = useRef(participants);
   const scorecardTitleRef = useRef(scorecardTitle);
   const liveModeRef = useRef(liveMode);
   const isOwnerRef = useRef(isOwner);
-  const shareCodeRef = useRef(shareCode);
   const editingPlayerNameRef = useRef(false);
   playersRef.current = players;
   valuesRef.current = values;
-  participantsRef.current = participants;
   scorecardTitleRef.current = scorecardTitle;
   liveModeRef.current = liveMode;
   isOwnerRef.current = isOwner;
-  shareCodeRef.current = shareCode;
 
   // Wrapper that keeps valuesRef in sync (needed because persist() reads the ref
   // before React flushes state updates from setValues)
@@ -94,6 +99,12 @@ export default function ScorecardDetailPage() {
 
   // Initial load
   useEffect(() => {
+    if (authLoading) return;
+    let cancelled = false;
+    setLoading(true);
+    setSaveState("idle");
+    setLiveMode(false);
+    setMyPlayerSlotId(null);
     let localData = id.startsWith("guest-") ? guestGetScorecard(id) : null;
     if (!localData && id.length <= 10 && !id.includes("-")) {
       const guestScorecard = guestFindByShareCode(id);
@@ -111,7 +122,8 @@ export default function ScorecardDetailPage() {
       setTemplateName(data.scorecard.template_name || "Game");
       setScorecardTitle(data.scorecard.title || "");
       setGameDate(data.scorecard.game_date || "");
-      setShareCode(data.scorecard.share_code || null);
+      setShareCode(null);
+      setGameMode("shared");
       setHostOnlyEditing(data.scorecard.host_only_editing === 1);
       setIsLocked(data.scorecard.is_locked === 1);
       setPrivatePlayerScores(data.scorecard.private_player_scores === 1);
@@ -124,7 +136,7 @@ export default function ScorecardDetailPage() {
           if (tpl) setTemplateName(tpl.name);
         } else {
           getTemplate(data.scorecard.template_id)
-            .then(tplData => setTemplateName(tplData.template.name))
+            .then(tplData => { if (!cancelled) setTemplateName(tplData.template.name); })
             .catch(() => {});
         }
       }
@@ -140,15 +152,18 @@ export default function ScorecardDetailPage() {
       } else {
         getTemplate(data.scorecard.template_id)
           .then((tplData) => {
+            if (cancelled) return;
             setModuleBaseCells(tplData.template.cells || []);
             setModuleRules(tplData.template.rules || []);
             if (!data.cells?.length) setCells(tplData.template.cells || []);
           })
-          .finally(() => setLoading(false));
-        return;
+          .catch(() => { if (!cancelled) toast.error("Scorecard template not found"); })
+          .finally(() => { if (!cancelled) setLoading(false); });
+        return () => { cancelled = true; };
       }
       if (!data.scorecard.template_id.startsWith("guest-") && data.cells?.length) {
         getTemplate(data.scorecard.template_id).then(tplData => {
+          if (cancelled) return;
           setModuleBaseCells(tplData.template.cells || []);
           setModuleRules(tplData.template.rules || []);
         }).catch(() => {});
@@ -161,12 +176,13 @@ export default function ScorecardDetailPage() {
         }
       }
       setLoading(false);
-      return;
+      return () => { cancelled = true; };
     }
 
     setIsLocalGuestScorecard(false);
     getScorecard(id)
       .then(async (data) => {
+        if (cancelled) return;
         setScorecardId(data.scorecard.id);
         setPlayers(data.players || []);
         setValues(data.values || []);
@@ -183,6 +199,7 @@ export default function ScorecardDetailPage() {
         setSelectedRuleKeys(data.selected_rule_keys || []);
 
         const tplData = await getTemplate(data.scorecard.template_id);
+        if (cancelled) return;
         setModuleBaseCells(tplData.template.cells || []);
         setModuleRules(tplData.template.rules || []);
         setCells(data.cells?.length ? data.cells : tplData.template.cells || []);
@@ -190,34 +207,35 @@ export default function ScorecardDetailPage() {
         if (data.scorecard.share_code && user) {
           try {
             const live = await getLiveScorecard(data.scorecard.id);
-            participantsRef.current = live.participants || [];
-            setParticipants(live.participants || []);
-            lastUpdatedRef.current = live.last_updated;
+            if (cancelled) return;
             const me = live.participants.find((p: ScorecardParticipant) => p.user_id === user.id);
-            if (me) {
-              setMyPlayerSlotId(me.player_slot_id);
+            if (me || data.scorecard.created_by === user.id) {
+              setMyPlayerSlotId(me?.player_slot_id ?? null);
               setLiveMode(true);
-              if (live.values?.length) setValues(live.values);
+              setPlayers(live.players);
+              setValues(live.values);
             }
           } catch { /* not a participant */ }
         }
       })
-      .catch(() => toast.error("Scorecard not found"))
-      .finally(() => setLoading(false));
-  }, [id, user, scorecardId]);
+      .catch(() => { if (!cancelled) toast.error("Scorecard not found"); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [id, user, authLoading]);
 
   // Live polling. CellInput keeps its own value while focused, so remote
   // changes can be applied to the rest of the table without stealing focus.
   const doPoll = useCallback(async () => {
-    if (!liveMode || !scorecardId) return;
-    // Merge remote data per-cell. Only the cell currently being edited (and
-    // any cells with in-flight local saves) are protected — the rest of the
-    // table stays live even while the user types.
-    const activeInput = document.activeElement;
-    const focusedCellKey = activeInput instanceof HTMLInputElement ? activeInput.getAttribute("data-cell-key") : null;
+    if (!liveMode || !scorecardId || pollRef.current) return;
+    const controller = new AbortController();
+    pollRef.current = controller;
+    const saveVersion = cellSaves.version;
     try {
-      const live = await getLiveScorecard(scorecardId, lastUpdatedRef.current);
-      setCells(current => JSON.stringify(current) === JSON.stringify(live.cells) ? current : live.cells);
+      const live = await getLiveScorecard(scorecardId, controller.signal);
+      if (controller.signal.aborted) return;
+      if (live.cells.length) {
+        setCells(current => JSON.stringify(current) === JSON.stringify(live.cells) ? current : live.cells);
+      }
       setSelectedRuleKeys(current => current.join("\u0000") === live.selected_rule_keys.join("\u0000") ? current : live.selected_rule_keys);
 
       // Collaboration mode is host-owned metadata. Apply it from the same
@@ -229,38 +247,34 @@ export default function ScorecardDetailPage() {
       setIsLocked(live.scorecard.is_locked === 1);
       setPrivatePlayerScores(live.scorecard.private_player_scores === 1);
 
-      if (live.values?.length) {
-        setValues((prev) => {
-          const map = new Map(prev.map(v => [`${v.template_cell_id}:${v.player_id}:${v.entry_key || ''}`, v]));
-          let changed = false;
-          for (const v of live.values) {
-            const key = `${v.template_cell_id}:${v.player_id}:${v.entry_key || ''}`;
-            // Do not let an in-flight local edit be replaced by the poll response.
-            // This also protects against a response that started before the save
-            // request reached D1.
-            if (pendingCellsRef.current.has(key)) continue;
-            // Never clobber the cell the user is actively editing.
-            if (focusedCellKey === key) continue;
-            const existing = map.get(key);
-            if (!existing || existing.value !== v.value || existing.is_hidden !== v.is_hidden) {
-              map.set(key, v);
-              changed = true;
-            }
-          }
-          const next = changed ? Array.from(map.values()) : prev;
-          valuesRef.current = next;
-          return next;
-        });
-      }
-      if (live.participants) {
-        const sameParticipants = participantsRef.current.length === live.participants.length && live.participants.every((remote: ScorecardParticipant, index: number) => {
-          const local = participantsRef.current[index];
-          return local?.id === remote.id && local.user_id === remote.user_id && local.player_slot_id === remote.player_slot_id && local.role === remote.role;
-        });
-        if (!sameParticipants) {
-          participantsRef.current = live.participants;
-          setParticipants(live.participants);
+      const mySlotId = live.participants.find(participant => participant.user_id === user?.id)?.player_slot_id ?? null;
+      setMyPlayerSlotId(mySlotId);
+      const privateView = remoteMode === "live" && live.scorecard.private_player_scores === 1 && !isOwner;
+      const activeInput = document.activeElement;
+      const focusedKey = activeInput instanceof HTMLInputElement ? activeInput.getAttribute("data-cell-key") : null;
+      const previousValues = valuesRef.current;
+      const next = new Map(live.values.map(value => [cellValueKey(value), value]));
+      // A save may have finished after this poll started, so its snapshot
+      // can predate an acknowledged edit or deletion.
+      const savedDuringPoll = saveVersion !== cellSaves.version;
+      for (const value of previousValues) {
+        const key = cellValueKey(value);
+        if (privateView && (!mySlotId || value.player_id !== mySlotId)) continue;
+        if (key === focusedKey || cellSaves.pending.has(key) || savedDuringPoll) {
+          next.set(key, value);
         }
+      }
+      for (const [key] of next) {
+        // An optimistic deletion has no corresponding local row to preserve.
+        const pending = cellSaves.pending.get(key);
+        if (pending && !("value" in pending)) next.delete(key);
+      }
+      if (!savedDuringPoll || privateView) {
+        const changed = next.size !== previousValues.length || previousValues.some(value => {
+          const remote = next.get(cellValueKey(value));
+          return !remote || remote.value !== value.value || remote.is_hidden !== value.is_hidden;
+        });
+        if (changed) handleValuesChange(Array.from(next.values()));
       }
       const activePlayerInput = document.activeElement;
       if (!editingPlayerNameRef.current && (!(activePlayerInput instanceof HTMLInputElement) || !activePlayerInput.hasAttribute("data-player-name-input"))) {
@@ -283,78 +297,97 @@ export default function ScorecardDetailPage() {
           setScorecardTitle(remoteTitle);
         }
       }
-      lastUpdatedRef.current = live.last_updated;
-    } catch { /* ignore poll errors */ }
-  }, [liveMode, scorecardId]);
+    } catch { /* The next poll can recover from transient errors. */ }
+    finally {
+      if (pollRef.current === controller) pollRef.current = undefined;
+    }
+  }, [liveMode, scorecardId, cellSaves, user?.id, isOwner, handleValuesChange]);
 
   useEffect(() => {
     if (!liveMode || !scorecardId) return;
-    pollRef.current = setInterval(() => { doPoll(); }, 3000);
-    return () => clearInterval(pollRef.current);
+    const timer = setInterval(() => { void doPoll(); }, 3000);
+    return () => {
+      clearInterval(timer);
+      pollRef.current?.abort();
+      pollRef.current = undefined;
+    };
   }, [liveMode, scorecardId, doPoll]);
 
-  const handleCellUpdate = useCallback(async (
-    cellId: string, playerId: string, value: string, isHidden: number, entryKey?: string
+  const queueCellSave = useCallback((edit: CellAddress | CellWrite) => {
+    cellSaves.pending.set(cellValueKey(edit), edit);
+    setSaveState("saving");
+    if (cellSaves.timer) clearTimeout(cellSaves.timer);
+    const flush = async () => {
+      cellSaves.timer = undefined;
+      if (cellSaves.flushing || !cellSaves.pending.size) return;
+      const batch = new Map(cellSaves.pending);
+      const writes: CellWrite[] = [];
+      const deletes: CellAddress[] = [];
+      for (const entry of batch.values()) {
+        if ("value" in entry) writes.push(entry);
+        else deletes.push(entry);
+      }
+      cellSaves.flushing = true;
+      try {
+        await updateMyCells(scorecardId, writes, deletes);
+        cellSaves.version++;
+        for (const [key, entry] of batch) {
+          if (cellSaves.pending.get(key) === entry) cellSaves.pending.delete(key);
+        }
+        if (currentCellSaves.current === cellSaves) setSaveState(cellSaves.pending.size ? "saving" : "saved");
+      } catch {
+        if (currentCellSaves.current === cellSaves) setSaveState("error");
+      } finally {
+        cellSaves.flushing = false;
+        // Edits made during the request are sent after it completes.
+        const newerEdits = Array.from(cellSaves.pending).some(([key, entry]) => batch.get(key) !== entry);
+        if (newerEdits && !cellSaves.timer) cellSaves.timer = setTimeout(flush, 300);
+      }
+    };
+    cellSaves.timer = setTimeout(flush, 300);
+  }, [cellSaves, scorecardId]);
+
+  const handleCellUpdate = useCallback((
+    cellId: string, playerId: string, value: string, isHidden: number, entryKey = ""
   ) => {
-    const ek = entryKey || '';
-    const newCell: CellValue = { template_cell_id: cellId, player_id: playerId, entry_key: ek, value, is_hidden: isHidden };
-    // Update ref immediately so persist() sees the latest value (before React batch flush)
-    const prevValues = valuesRef.current;
-    const existingIdx = prevValues.findIndex(v => v.template_cell_id === cellId && v.player_id === playerId && (v.entry_key || '') === ek);
-    valuesRef.current = existingIdx >= 0
-      ? [...prevValues.slice(0, existingIdx), newCell, ...prevValues.slice(existingIdx + 1)]
-      : [...prevValues, newCell];
-    // Also update React state
-    setValues((prev) => {
-      const existing = prev.find(v => v.template_cell_id === cellId && v.player_id === playerId && (v.entry_key || '') === ek);
-      if (existing) return prev.map(v => v.template_cell_id === cellId && v.player_id === playerId && (v.entry_key || '') === ek ? { ...v, value, is_hidden: isHidden } : v);
-      return [...prev, { template_cell_id: cellId, player_id: playerId, entry_key: ek, value, is_hidden: isHidden }];
-    });
+    const cell: CellWrite = { template_cell_id: cellId, player_id: playerId, entry_key: entryKey, value, is_hidden: isHidden };
+    const previousValues = valuesRef.current;
+    const key = cellValueKey(cell);
+    const index = previousValues.findIndex(existing => cellValueKey(existing) === key);
+    handleValuesChange(index < 0
+      ? [...previousValues, cell]
+      : [...previousValues.slice(0, index), { ...previousValues[index], ...cell }, ...previousValues.slice(index + 1)]);
     if (isLocalGuestScorecard) {
-      guestUpdateScorecard(scorecardId, { values: [{ template_cell_id: cellId, player_id: playerId, entry_key: ek, value, is_hidden: isHidden }] } as any);
+      guestUpdateScorecard(scorecardId, { values: [cell] });
       setSaveState("saved");
     } else {
-      pendingCellsRef.current.set(`${cellId}:${playerId}:${ek}`, {
-        template_cell_id: cellId, player_id: playerId, entry_key: ek, value, is_hidden: isHidden,
-      });
-      setSaveState("saving");
-      if (cellFlushTimerRef.current) clearTimeout(cellFlushTimerRef.current);
-      cellFlushTimerRef.current = setTimeout(async () => {
-        const cells = Array.from(pendingCellsRef.current.values());
-        if (!cells.length) return;
-        try {
-          await updateMyCells(scorecardId, cells);
-          for (const cell of cells) {
-            const key = `${cell.template_cell_id}:${cell.player_id}:${cell.entry_key || ''}`;
-            const current = pendingCellsRef.current.get(key);
-            if (current === cell) pendingCellsRef.current.delete(key);
-          }
-          setSaveState(pendingCellsRef.current.size ? "saving" : "saved");
-        } catch { setSaveState("error"); }
-      }, 300);
+      queueCellSave(cell);
     }
-  }, [scorecardId, isLocalGuestScorecard]);
+  }, [scorecardId, isLocalGuestScorecard, handleValuesChange, queueCellSave]);
 
-  const handleCellDelete = useCallback(async (cellId: string, playerId: string, entryKey: string) => {
-    // The grid already removed the value from local state via onValuesChange.
-    pendingCellsRef.current.delete(`${cellId}:${playerId}:${entryKey}`);
+  const handleCellDelete = useCallback((cellId: string, playerId: string, entryKey: string) => {
     if (isLocalGuestScorecard) {
       guestDeleteCellValue(scorecardId, cellId, playerId || null, entryKey);
-      return;
+    } else {
+      queueCellSave({ template_cell_id: cellId, player_id: playerId, entry_key: entryKey });
     }
-    try {
-      await updateMyCells(scorecardId, [], [{ template_cell_id: cellId, player_id: playerId, entry_key: entryKey }]);
-    } catch { setSaveState("error"); }
-  }, [scorecardId, isLocalGuestScorecard]);
+  }, [scorecardId, isLocalGuestScorecard, queueCellSave]);
 
   // Ensure either collaboration mode has a joinable link.
   useEffect(() => {
-    if (loading || shareCode || isLocalGuestScorecard) return;
-    fetch(`/api/scores/${scorecardId}/share`, { method: "POST" })
+    if (loading || shareCode || isLocalGuestScorecard || !isOwner) return;
+    const controller = new AbortController();
+    fetch(`/api/scores/${scorecardId}/share`, { method: "POST", signal: controller.signal })
       .then(r => r.json())
-      .then(data => { if (data.share_code) setShareCode(data.share_code); })
+      .then(data => {
+        if (data.share_code && !controller.signal.aborted) {
+          setShareCode(data.share_code);
+          setLiveMode(true);
+        }
+      })
       .catch(() => {});
-  }, [gameMode, loading, shareCode, scorecardId, isLocalGuestScorecard]);
+    return () => controller.abort();
+  }, [gameMode, loading, shareCode, scorecardId, isLocalGuestScorecard, isOwner]);
 
   const handleGameModeChange = useCallback(async (mode: "shared" | "live") => {
     setGameMode(mode);
@@ -463,7 +496,7 @@ export default function ScorecardDetailPage() {
 
   useScorecardPlayerNames(players.map((player) => player.player_name));
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-8 animate-pulse space-y-4">
         <div className="h-6 w-24 bg-slate-200 rounded" />
@@ -510,7 +543,7 @@ export default function ScorecardDetailPage() {
           )}
         </div>
         <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
-          {shareCode && (
+          {shareCode && !isLocalGuestScorecard && (
             <div className="flex items-center gap-1.5 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-1.5" title="Invite players with this code or copy the join link">
               <HiOutlineShare className="w-3.5 h-3.5 text-indigo-500" />
               <span className="text-xs font-semibold text-indigo-600">Invite</span>
@@ -586,7 +619,7 @@ export default function ScorecardDetailPage() {
               <p className="mt-2 text-[11px] text-slate-400">Options update this scorecard in place; entered scores are retained.</p>
             </section>
           )}
-          {/* Game Mode */}
+          {!isLocalGuestScorecard && (
           <div>
             <label className="text-xs font-semibold text-slate-500 tracking-wider block mb-2">Game Mode</label>
             <div className="flex items-center bg-slate-100 rounded-lg p-0.5">
@@ -607,6 +640,7 @@ export default function ScorecardDetailPage() {
                 : "Each player joins via link, picks a slot, and only edits their own scores."}
             </p>
           </div>
+          )}
 
           {isOwner && (
             <div className="space-y-3">
@@ -628,6 +662,7 @@ export default function ScorecardDetailPage() {
                 </div>
               </div>
 
+              {!isLocalGuestScorecard && (
               <div className="rounded-xl border border-slate-200 p-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -648,6 +683,7 @@ export default function ScorecardDetailPage() {
                 </div>
                 {gameMode !== "live" && <p className="mt-3 text-xs text-slate-400">Switch to Player Slots to enable this.</p>}
               </div>
+              )}
 
               <div className="rounded-xl border border-slate-200 p-3">
                 <div className="flex items-start justify-between gap-3">

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserFromCookies } from "@/lib/auth";
 import { execute, getDB, queryFirst, uuid } from "@/lib/db";
+import { cleanPlayerName } from "@/lib/player-names";
 
 export const runtime = "edge";
 
@@ -58,7 +59,8 @@ export async function POST(request: NextRequest) {
     );
     for (const [index, player] of (Array.isArray(scoreData.players) ? scoreData.players : []).entries()) {
       if (typeof player.id !== "string") continue;
-      await execute(db, "INSERT OR IGNORE INTO scorecard_players (id, scorecard_id, player_name, sort_order) VALUES (?1, ?2, ?3, ?4)", [player.id, scorecard.id, String(player.player_name || `Player ${index + 1}`), index]);
+      const name = typeof player.player_name === "string" ? cleanPlayerName(player.player_name) : "";
+      await execute(db, "INSERT OR IGNORE INTO scorecard_players (id, scorecard_id, player_name, sort_order) VALUES (?1, ?2, ?3, ?4)", [player.id, scorecard.id, name || `Player ${index + 1}`, index]);
     }
     await execute(db,
       `INSERT OR IGNORE INTO scorecard_layout_snapshots (scorecard_id, cells_json, rules_json) VALUES (?1, ?2, ?3)`,

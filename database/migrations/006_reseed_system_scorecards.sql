@@ -459,11 +459,10 @@ WHERE id = 'ws-bi2';
 INSERT INTO template_cells
   (id, template_id, row_pos, col_pos, row_span, col_span, cell_type, cell_key, label, formula_expr, per_player, config_json, sort_order)
 VALUES
-  ('ws-nectar-h', 'wingspan', 12, 0, 1, 1, 'heading', 'nectar_heading', 'Nectar', NULL, 0, '{"section":true,"rule_key":"oceania","help":"Enter nectar points for each habitat. The subtotal is calculated automatically."}', 11),
+  ('ws-nectar-h', 'wingspan', 12, 0, 1, 1, 'heading', 'nectar_total', 'Nectar', 'forest_nectar + grassland_nectar + wetland_nectar', 1, '{"section":true,"rule_key":"oceania","help":"Enter nectar points for each habitat. The subtotal is calculated automatically."}', 11),
   ('ws-nectar-forest', 'wingspan', 12, 0, 1, 1, 'input:number', 'forest_nectar', 'Forest', NULL, 1, '{"default":0,"child":true,"rule_key":"oceania"}', 12),
   ('ws-nectar-grassland', 'wingspan', 12, 0, 1, 1, 'input:number', 'grassland_nectar', 'Grassland', NULL, 1, '{"default":0,"child":true,"rule_key":"oceania"}', 13),
   ('ws-nectar-wetland', 'wingspan', 12, 0, 1, 1, 'input:number', 'wetland_nectar', 'Wetland', NULL, 1, '{"default":0,"child":true,"rule_key":"oceania"}', 14),
-  ('ws-nectar-total', 'wingspan', 12, 0, 1, 1, 'formula', 'nectar_total', 'Nectar Total', 'forest_nectar + grassland_nectar + wetland_nectar', 1, '{"rule_key":"oceania","help":"Calculated automatically from the forest, grassland, and wetland nectar scores."}', 15),
   ('ws-americas-hummingbirds', 'wingspan', 0, 0, 1, 1, 'input:number', 'hummingbirds', 'Hummingbirds', NULL, 1, '{"default":0,"section":true,"rule_key":"americas","help":"Enter points from the Hummingbirds expansion scoring rules."}', 10),
   ('ws-asia-duet-map', 'wingspan', 0, 0, 1, 1, 'input:number', 'duet_map_bonus', 'Duet Map Bonus', NULL, 1, '{"default":0,"section":true,"rule_key":"asia_duet","help":"Enter the bonus scored from the Asia Duet map."}', 10)
 ON CONFLICT(id) DO UPDATE SET template_id=excluded.template_id, row_pos=excluded.row_pos, col_pos=excluded.col_pos, row_span=excluded.row_span, col_span=excluded.col_span, cell_type=excluded.cell_type, cell_key=excluded.cell_key, label=excluded.label, formula_expr=excluded.formula_expr, per_player=excluded.per_player, config_json=excluded.config_json, sort_order=excluded.sort_order;
@@ -472,6 +471,8 @@ UPDATE template_cells
 SET formula_expr = 'bird_points + SUM(bonus) + round_1 + round_2 + round_3 + round_4 + eggs + cached_food + tucked_cards + nectar_total + hummingbirds + duet_map_bonus',
     sort_order = 100
 WHERE id = 'ws-ft';
+
+UPDATE template_cells SET sort_order = -1 WHERE id = 'ws-nectar-total';
 
 INSERT INTO template_rule_sets (id, template_id, rule_key, label, help_text, definition_json, sort_order) VALUES
   ('ws-rule-oceania', 'wingspan', 'oceania', 'Oceania', 'Adds Nectar scoring from the Oceania player mat.', '{}', 1),

@@ -16,8 +16,6 @@ export async function GET(
   }
 
   const db = getDB();
-  const url = new URL(request.url);
-  const since = url.searchParams.get("since") || "";
   const lookupId = params.id;
 
   // Resolve share code to real ID if needed
@@ -58,13 +56,15 @@ export async function GET(
     "SELECT player_slot_id, role FROM scorecard_participants WHERE scorecard_id = ?1 AND user_id = ?2",
     [scorecardId, user.id]
   );
-  if (!participant) {
+  const isOwner = scorecard.created_by === user.id;
+  if (!participant && !isOwner) {
     return NextResponse.json({ error: "Not a participant" }, { status: 403 });
   }
+  const playerSlotId = participant?.player_slot_id ?? null;
   const restrictToOwnScores = scorecard.private_player_scores === 1
     && scorecard.sharing_mode === "slots"
-    && participant.role !== "owner"
-    && scorecard.created_by !== user.id;
+    && participant?.role !== "owner"
+    && !isOwner;
 
   // Get players
   const players = await queryAll(
@@ -72,22 +72,17 @@ export async function GET(
     restrictToOwnScores
       ? "SELECT * FROM scorecard_players WHERE scorecard_id = ?1 AND id = ?2 ORDER BY sort_order"
       : "SELECT * FROM scorecard_players WHERE scorecard_id = ?1 ORDER BY sort_order",
-    restrictToOwnScores ? [scorecardId, participant.player_slot_id] : [scorecardId]
+    restrictToOwnScores ? [scorecardId, playerSlotId] : [scorecardId]
   );
 
-  // Get values (only those updated since the last poll)
-  let valuesQuery = restrictToOwnScores
-    ? "SELECT * FROM cell_values WHERE scorecard_id = ?1 AND player_id = ?2"
-    : "SELECT * FROM cell_values WHERE scorecard_id = ?1";
-  const queryParams: unknown[] = [scorecardId];
-  if (restrictToOwnScores) queryParams.push(participant.player_slot_id);
-  if (since) {
-      // Inclusive comparison is intentional: SQLite timestamps have second
-      // precision, so several edits can legitimately share one timestamp.
-      valuesQuery += ` AND updated_at >= ?${queryParams.length + 1}`;
-    queryParams.push(since);
-  }
-  const values = await queryAll(db, valuesQuery, queryParams);
+  // A complete set lets clients remove entries that no longer exist.
+  const values = await queryAll(
+    db,
+    restrictToOwnScores
+      ? "SELECT * FROM cell_values WHERE scorecard_id = ?1 AND player_id = ?2"
+      : "SELECT * FROM cell_values WHERE scorecard_id = ?1",
+    restrictToOwnScores ? [scorecardId, playerSlotId] : [scorecardId]
+  );
 
   // Get participants
   const participants = await queryAll(
@@ -102,15 +97,6 @@ export async function GET(
     restrictToOwnScores ? [scorecardId, user.id] : [scorecardId]
   );
 
-  const latest = await queryFirst<{ last_updated: string | null }>(
-    db,
-    `SELECT MAX(last_updated) as last_updated FROM (
-       SELECT updated_at as last_updated FROM scorecards WHERE id = ?1
-       UNION ALL SELECT updated_at as last_updated FROM cell_values WHERE scorecard_id = ?1
-       UNION ALL SELECT joined_at as last_updated FROM scorecard_participants WHERE scorecard_id = ?1
-     )`,
-    [scorecardId]
-  );
   const layout = await queryFirst<{ cells_json: string; rules_json: string }>(
     db,
     "SELECT cells_json, rules_json FROM scorecard_layout_snapshots WHERE scorecard_id = ?1",
@@ -125,7 +111,7 @@ export async function GET(
       cells: layout ? JSON.parse(layout.cells_json) : [],
       selected_rule_keys: layout ? JSON.parse(layout.rules_json || "[]") : [],
       participants,
-      last_updated: latest?.last_updated || scorecard.updated_at,
+      last_updated: scorecard.updated_at,
     },
     { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
   );

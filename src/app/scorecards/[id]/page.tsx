@@ -40,12 +40,12 @@ export default function TemplateDetailPage() {
   const handleDelete = async () => {
     try {
       if (id.startsWith("guest-")) {
-        guestDeleteTemplate(id);
+        if (!guestDeleteTemplate(id)) throw new Error("Template not found");
       } else {
         await deleteTemplate(id);
       }
       toast.success("Scorecard deleted"); router.push("/scorecards");
-    } catch { toast.error("Failed to delete"); }
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Failed to delete"); }
   };
 
   if (loading) {
@@ -123,7 +123,7 @@ export default function TemplateDetailPage() {
         onClose={() => setShowDeleteConfirm(false)}
         onConfirm={handleDelete}
         title="Delete Scorecard"
-        message="Delete this scorecard permanently? This cannot be undone."
+        message="Delete this template permanently? Templates used by saved games are kept."
         confirmLabel="Delete"
         danger
       />

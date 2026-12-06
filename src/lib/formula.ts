@@ -81,10 +81,9 @@ function createParser(
   };
   const allPlayersValue = (key: unknown) => {
     if (typeof key !== "string") return [];
-    const suffix = `_${key}`;
     const values: number[] = [];
     for (const [contextKey, value] of cellMap) {
-      if (/^player_\d+_/.test(contextKey) && contextKey.endsWith(suffix)) {
+      if (contextKey.match(/^player_\d+_(.+)$/)?.[1] === key) {
         values.push(...(listMap.get(contextKey) ?? [value]));
       }
     }

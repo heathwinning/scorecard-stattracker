@@ -79,15 +79,11 @@ function NewScorecardPageInner() {
       setTitle(scorecardTitle);
       if (isGuest) {
         const sc = guestCreateScorecard({ template_id: templateId, template_name: templateName, title: scorecardTitle, game_date: gameDate, cells, rule_keys: selectedRuleKeys });
-        const initialPlayers = makeInitialPlayers(requestedPlayers, isGuest ? "Player 1" : user?.name || "Player 1");
+        const initialPlayers = makeInitialPlayers(requestedPlayers, "Player 1");
         guestUpdateScorecard(sc.id, { players: initialPlayers });
         setPlayers(initialPlayers);
         setScorecardId(sc.id);
-        // Auto-generate share code for guest
-        const code = generateCode();
-        guestUpdateScorecard(sc.id, { share_code: code } as any);
-        setShareCode(code);
-        router.replace(`/scores/${code}`);
+        router.replace(`/scores/${sc.id}`);
       } else {
         try {
           const result = await createScorecard({ template_id: templateId, title: scorecardTitle, game_date: gameDate, rule_keys: selectedRuleKeys });
@@ -237,13 +233,6 @@ function NewScorecardPageInner() {
       </Modal>
     </div>
   );
-}
-
-function generateCode(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let code = "";
-  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
-  return code;
 }
 
 function makeInitialPlayers(serialized: string | null, fallbackName: string): ScorecardPlayer[] {

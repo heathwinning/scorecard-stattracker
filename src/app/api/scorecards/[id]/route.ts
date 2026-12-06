@@ -151,11 +151,16 @@ export async function DELETE(
   }
 
   const db = getDB();
-  await execute(
+  const result = await execute(
     db,
-    "DELETE FROM templates WHERE id = ?1 AND created_by = ?2",
+    `DELETE FROM templates
+     WHERE id = ?1 AND created_by = ?2
+       AND NOT EXISTS (SELECT 1 FROM scorecards WHERE template_id = ?1)`,
     [params.id, user.id]
   );
+  if (result.meta?.changes) return NextResponse.json({ success: true });
 
-  return NextResponse.json({ success: true });
+  const existing = await queryFirst(db, "SELECT id FROM templates WHERE id = ?1 AND created_by = ?2", [params.id, user.id]);
+  if (!existing) return NextResponse.json({ error: "Template not found" }, { status: 404 });
+  return NextResponse.json({ error: "This template is used by saved games and cannot be deleted." }, { status: 409 });
 }

@@ -2,6 +2,8 @@
 // Mirrors the server API so pages don't need to change much
 
 import type { Template, TemplateCell, TemplateRule, Scorecard, ScorecardPlayer, CellValue } from "./api-client";
+import { updateWingspanNectarLayout } from "./layout-rules";
+import { cleanPlayerName } from "./player-names";
 import { defaultScorecardTitle } from "./scorecard-title";
 
 const KEYS = {
@@ -94,6 +96,9 @@ export function guestUpdateTemplate(id: string, data: {
 }
 
 export function guestDeleteTemplate(id: string): boolean {
+  if (guestGetScorecards().some(scorecard => scorecard.template_id === id)) {
+    throw new Error("This template is used by saved games and cannot be deleted.");
+  }
   const all = read<Template>(KEYS.templates);
   const filtered = all.filter((t) => t.id !== id);
   if (filtered.length === all.length) return false;
@@ -168,7 +173,7 @@ export function guestGetScorecard(id: string): {
     scorecard: sc,
     players: data.length > 0 ? data[0].players : [],
     values: data.length > 0 ? data[0].values : [],
-    cells: data.length > 0 ? data[0].cells : undefined,
+    cells: updateWingspanNectarLayout(sc.template_id, data[0]?.cells),
     rule_keys: (data.length > 0 ? (data[0] as any).rule_keys : []) || [],
   };
 }
@@ -202,6 +207,7 @@ export function guestUpdateScorecard(id: string, data: {
     if (data.players) current.players = data.players.map((p, i) => ({
       ...p,
       id: p.id || `guest-player-${uid()}`,
+      player_name: cleanPlayerName(p.player_name) || `Player ${i + 1}`,
       sort_order: i,
     }));
 
@@ -267,7 +273,7 @@ export function getAllGuestData(): GuestData {
   const scores: GuestData["scores"] = {};
   for (const sc of scorecards) {
     const data = read<{ players: ScorecardPlayer[]; values: CellValue[]; cells?: TemplateCell[]; rule_keys?: string[] }>(KEYS.scoreData(sc.id));
-    if (data.length > 0) scores[sc.id] = data[0];
+    if (data.length > 0) scores[sc.id] = { ...data[0], cells: updateWingspanNectarLayout(sc.template_id, data[0].cells) };
   }
   return {
     templates: read<Template>(KEYS.templates),

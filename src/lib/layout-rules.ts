@@ -26,3 +26,13 @@ export function resolveLayout(baseCells: TemplateCell[], rules: TemplateRule[], 
     selectedRules,
   };
 }
+
+// Guest games can still have the old Nectar subtotal in their saved layout.
+export function updateWingspanNectarLayout(templateId: string, cells?: TemplateCell[]) {
+  if (templateId !== "wingspan" || !cells) return cells;
+  const subtotal = cells.find(cell => cell.id === "ws-nectar-total");
+  if (!subtotal || !cells.some(cell => cell.id === "ws-nectar-h")) return cells;
+  return cells.filter(cell => cell !== subtotal).map(cell => cell.id === "ws-nectar-h"
+    ? { ...cell, cell_key: subtotal.cell_key, formula_expr: subtotal.formula_expr, per_player: subtotal.per_player }
+    : cell);
+}
