@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { HiSparkles } from "react-icons/hi";
 import { pickRandomIndex } from "@/lib/first-player/modes";
 
 const WHEEL_SIZE = 280;
@@ -16,6 +17,9 @@ export default function NamePick({ playerNames, durationSeconds }: { playerNames
   const [spin, setSpin] = useState<Spin>({ rotation: 0, durationMs: 0 });
   const [winnerIndex, setWinnerIndex] = useState<number | null>(null);
   const [isSpinning, setIsSpinning] = useState(false);
+  const spinTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  useEffect(() => () => clearTimeout(spinTimer.current), []);
 
   const usingScorecardPlayers = playerNames.length > 0;
   const names = usingScorecardPlayers
@@ -39,7 +43,7 @@ export default function NamePick({ playerNames, durationSeconds }: { playerNames
     setWinnerIndex(null);
     setIsSpinning(true);
     setSpin({ rotation: spin.rotation + delta + laps * 360, durationMs: durationSeconds * 1000 });
-    window.setTimeout(() => {
+    spinTimer.current = setTimeout(() => {
       setWinnerIndex(winner);
       setIsSpinning(false);
     }, durationSeconds * 1000);
@@ -69,15 +73,18 @@ export default function NamePick({ playerNames, durationSeconds }: { playerNames
       )}
 
       <div className="relative" style={{ width: WHEEL_SIZE, height: WHEEL_SIZE }}>
+        {isSpinning && (
+          <span aria-hidden="true" className="fp-pulse pointer-events-none absolute inset-0 z-10 rounded-full border-2 border-amber-200" />
+        )}
         <div
           className="absolute left-1/2 top-0 z-10 h-0 w-0 -translate-x-1/2 -translate-y-1/3 border-x-[12px] border-b-0 border-t-[22px] border-x-transparent border-t-amber-300 drop-shadow"
         />
         <div
-          className="relative h-full w-full overflow-hidden rounded-full border-4 border-slate-700 shadow-2xl shadow-indigo-950/60"
+          className={`relative h-full w-full overflow-hidden rounded-full border-4 shadow-2xl shadow-indigo-950/60 motion-safe:transition-transform motion-safe:ease-[cubic-bezier(0.17,0.67,0.12,1)] ${winnerIndex !== null ? "border-amber-200" : "border-slate-700"}`}
           style={{
             background: nameCount > 0 ? `conic-gradient(${gradient})` : "#1e293b",
             transform: `rotate(${spin.rotation}deg)`,
-            transition: spin.durationMs > 0 ? `transform ${spin.durationMs}ms cubic-bezier(0.17, 0.67, 0.12, 1)` : "none",
+            transitionDuration: `${spin.durationMs}ms`,
           }}
         >
           {names.map((name, index) => (
@@ -97,12 +104,15 @@ export default function NamePick({ playerNames, durationSeconds }: { playerNames
         </div>
       </div>
 
-      <p
-        key={winnerIndex ?? "none"}
-        className={`min-h-[2.5rem] text-4xl font-extrabold ${winnerIndex !== null ? "fp-winner text-amber-300" : "text-transparent"}`}
-      >
-        {winnerIndex !== null ? names[winnerIndex] : "."}
-      </p>
+      <div role="status" className="min-h-[2.5rem]">
+        {isSpinning && <span className="sr-only">Picking first player…</span>}
+        {winnerIndex !== null && (
+          <p className="fp-winner inline-flex items-center gap-2 text-4xl font-extrabold text-amber-300">
+            <HiSparkles aria-hidden="true" className="h-7 w-7 shrink-0" />
+            <span className="break-all"><span className="sr-only">First player: </span>{names[winnerIndex]}</span>
+          </p>
+        )}
+      </div>
 
       <button
         type="button"
