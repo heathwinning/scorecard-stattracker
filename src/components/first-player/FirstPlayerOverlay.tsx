@@ -20,9 +20,14 @@ export default function FirstPlayerOverlay() {
 }
 
 function PickerDialog() {
-  const { closePicker, preferences, playerNames } = useFirstPlayer();
+  const { closePicker, prepareCountdownAudio, preferences, playerNames } = useFirstPlayer();
   const [view, setView] = useState<"pick" | "settings">("pick");
   const mode = getPlayerPickMode(preferences.modeId);
+
+  const showPicker = () => {
+    prepareCountdownAudio();
+    setView("pick");
+  };
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -47,7 +52,7 @@ function PickerDialog() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setView(view === "settings" ? "pick" : "settings")}
+            onClick={view === "settings" ? showPicker : () => setView("settings")}
             aria-label="Picker settings"
             className={`flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-slate-800 ${view === "settings" ? "bg-slate-800 text-indigo-300" : "text-slate-300"}`}
           >
@@ -65,7 +70,7 @@ function PickerDialog() {
       </header>
 
       {view === "settings" ? (
-        <SettingsView onDone={() => setView("pick")} />
+        <SettingsView onDone={showPicker} />
       ) : (
         renderPickView(mode, preferences, playerNames)
       )}
@@ -77,7 +82,7 @@ function renderPickView(mode: PlayerPickMode, preferences: FirstPlayerPreference
   const settings = getModeSettings(preferences, mode.id);
   switch (mode.id) {
     case "fingers":
-      return <FingerPick key={mode.id} autoStartSeconds={Number(settings.autoStartSeconds)} />;
+      return <FingerPick key={mode.id} autoStartSeconds={Number(settings.autoStartSeconds)} countdownSound={settings.countdownSound === "on"} />;
     case "name-shuffle":
       return <NamePick key={mode.id} playerNames={playerNames} durationSeconds={Number(settings.durationSeconds)} />;
     default:
@@ -122,6 +127,20 @@ function SettingsView({ onDone }: { onDone: () => void }) {
                 </select>
               </label>
             ))}
+            {activeMode.id === "fingers" && (
+              <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5">
+                <span>
+                  <span className="block text-sm text-slate-300">Countdown sound</span>
+                  <span className="mt-0.5 block text-xs text-slate-400">Play a quiet tone each second during automatic picks.</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={activeSettings.countdownSound === "on"}
+                  onChange={(event) => setModeSetting(activeMode.id, "countdownSound", event.target.checked ? "on" : "off")}
+                  className="mt-0.5 h-5 w-5 shrink-0 accent-indigo-500"
+                />
+              </label>
+            )}
           </section>
         )}
 

@@ -39,7 +39,7 @@ export const PLAYER_PICK_MODES: PlayerPickMode[] = [
         ],
       },
     ],
-    defaultSettings: { autoStartSeconds: "0" },
+    defaultSettings: { autoStartSeconds: "0", countdownSound: "off" },
   },
   {
     id: "name-shuffle",

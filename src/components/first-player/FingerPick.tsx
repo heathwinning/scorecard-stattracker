@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HiSparkles } from "react-icons/hi";
 import { pickRandomIndex } from "@/lib/first-player/modes";
+import { useFirstPlayer } from "./FirstPlayerProvider";
 
 interface FingerTouch {
   id: number;
@@ -14,7 +15,8 @@ interface FingerTouch {
 const FINGER_COLORS = ["#f43f5e", "#f59e0b", "#10b981", "#3b82f6", "#8b5cf6", "#ec4899", "#14b8a6", "#f97316", "#06b6d4", "#84cc16"];
 const REVEAL_DELAY_MS = 550;
 
-export default function FingerPick({ autoStartSeconds }: { autoStartSeconds: number }) {
+export default function FingerPick({ autoStartSeconds, countdownSound }: { autoStartSeconds: number; countdownSound: boolean }) {
+  const { playCountdownTone } = useFirstPlayer();
   const [touches, setTouches] = useState<FingerTouch[]>([]);
   const [pick, setPick] = useState<{ winnerId: number; phase: "picking" | "picked" } | null>(null);
   const touchesRef = useRef(touches);
@@ -85,9 +87,7 @@ export default function FingerPick({ autoStartSeconds }: { autoStartSeconds: num
         ? "Everyone place a finger on the screen"
         : touchCount === 1
           ? "Waiting for more fingers"
-          : isCountingDown
-            ? "Keep your fingers on the screen"
-            : "Ready when everyone is in";
+          : "Ready when everyone is in";
 
   return (
     <div
@@ -127,11 +127,18 @@ export default function FingerPick({ autoStartSeconds }: { autoStartSeconds: num
       })}
 
       <div className="pointer-events-none absolute inset-x-0 top-4 px-4 text-center sm:top-8">
-        <p role="status" className={`inline-block rounded-full bg-slate-900/90 px-4 py-1.5 text-sm font-semibold sm:text-base ${pick ? "text-amber-200" : "text-slate-300"}`}>
-          {hint}
+        <p role="status" className={isCountingDown ? "sr-only" : `text-sm font-semibold sm:text-base ${pick ? "text-amber-200" : "text-slate-300"}`}>
+          {isCountingDown ? "Countdown started" : hint}
         </p>
-        {isCountingDown && <PickCountdown key={`${touchKey}:${autoStartSeconds}`} seconds={autoStartSeconds} onFinish={startPick} />}
       </div>
+      {isCountingDown && (
+        <PickCountdown
+          key={`${touchKey}:${autoStartSeconds}`}
+          seconds={autoStartSeconds}
+          onTick={countdownSound ? playCountdownTone : undefined}
+          onFinish={startPick}
+        />
+      )}
 
       <div className="pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center" onPointerDown={(event) => event.stopPropagation()}>
         {isPicked ? (
@@ -148,8 +155,15 @@ export default function FingerPick({ autoStartSeconds }: { autoStartSeconds: num
   );
 }
 
-function PickCountdown({ seconds, onFinish }: { seconds: number; onFinish: () => void }) {
+function PickCountdown({ seconds, onTick, onFinish }: { seconds: number; onTick?: () => void; onFinish: () => void }) {
   const [remaining, setRemaining] = useState(seconds);
+  const lastTick = useRef<number>();
+
+  useEffect(() => {
+    if (!onTick || lastTick.current === remaining) return;
+    lastTick.current = remaining;
+    onTick();
+  }, [onTick, remaining]);
 
   useEffect(() => {
     const deadline = performance.now() + seconds * 1000;
@@ -171,14 +185,10 @@ function PickCountdown({ seconds, onFinish }: { seconds: number; onFinish: () =>
   }, [onFinish, seconds]);
 
   return (
-    <div className="mx-auto mt-1 w-36 rounded-2xl border border-amber-300/25 bg-slate-950/90 px-4 pb-3 pt-2 shadow-lg">
-      <p className="text-xs font-medium text-slate-300">Picking in</p>
-      <p role="timer" aria-label="Time until picking" className="my-1 text-4xl font-extrabold tabular-nums leading-none text-amber-200">{remaining}<span className="sr-only"> seconds</span></p>
-      <div aria-hidden="true" className="mt-2 flex gap-1">
-        {Array.from({ length: seconds }, (_, index) => (
-          <span key={index} className={`h-1 flex-1 rounded-full ${index < remaining ? "bg-amber-300" : "bg-slate-700"}`} />
-        ))}
-      </div>
+    <div className="pointer-events-none absolute inset-0 grid place-items-center">
+      <p role="timer" aria-label="Time until picking" className="text-[clamp(6rem,28vmin,14rem)] font-black tabular-nums leading-none text-amber-200 [text-shadow:0_2px_12px_#020617,0_0_3px_#020617]">
+        {remaining}<span className="sr-only"> seconds</span>
+      </p>
     </div>
   );
 }

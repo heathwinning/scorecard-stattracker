@@ -1,8 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   DEFAULT_PLAYER_PICK_MODE_ID,
+  getModeSettings,
+  getPlayerPickMode,
   loadFirstPlayerPreferences,
   saveFirstPlayerPreferences,
   type FirstPlayerPreferences,
@@ -14,6 +16,8 @@ interface FirstPlayerContextValue {
   playerNames: string[];
   openPicker: () => void;
   closePicker: () => void;
+  prepareCountdownAudio: () => void;
+  playCountdownTone: () => void;
   setModeId: (modeId: string) => void;
   setModeSetting: (modeId: string, key: string, value: string) => void;
   setPlayerNames: (names: string[]) => void;
@@ -28,6 +32,7 @@ export function FirstPlayerProvider({ children }: { children: ReactNode }) {
     settings: {},
   });
   const [playerNames, setPlayerNames] = useState<string[]>([]);
+  const countdownAudio = useRef<AudioContext | null>(null);
 
   useEffect(() => {
     setPreferences(loadFirstPlayerPreferences());
@@ -41,8 +46,56 @@ export function FirstPlayerProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const openPicker = useCallback(() => setIsOpen(true), []);
-  const closePicker = useCallback(() => setIsOpen(false), []);
+  const prepareCountdownAudio = useCallback(() => {
+    const mode = getPlayerPickMode(preferences.modeId);
+    const settings = getModeSettings(preferences, mode.id);
+    if (mode.id !== "fingers" || !(Number(settings.autoStartSeconds) > 0) || settings.countdownSound !== "on") return;
+    if (!window.AudioContext) return;
+
+    // Resume from the click that opens the picker or returns from settings.
+    try {
+      const audio = countdownAudio.current ?? new window.AudioContext();
+      countdownAudio.current = audio;
+      if (audio.state !== "running") void audio.resume().catch(() => {});
+    } catch {
+      // The countdown still works when audio is unavailable.
+    }
+  }, [preferences]);
+
+  const playCountdownTone = useCallback(() => {
+    const audio = countdownAudio.current;
+    if (audio?.state !== "running") return;
+
+    const start = audio.currentTime;
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    tone.frequency.value = 659.25;
+    volume.gain.setValueAtTime(0, start);
+    volume.gain.linearRampToValueAtTime(0.045, start + 0.012);
+    volume.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+    tone.connect(volume).connect(audio.destination);
+    tone.onended = () => volume.disconnect();
+    tone.start(start);
+    tone.stop(start + 0.15);
+  }, []);
+
+  const openPicker = useCallback(() => {
+    prepareCountdownAudio();
+    setIsOpen(true);
+  }, [prepareCountdownAudio]);
+
+  const releaseCountdownAudio = useCallback(() => {
+    const audio = countdownAudio.current;
+    countdownAudio.current = null;
+    if (audio) void audio.close().catch(() => {});
+  }, []);
+
+  useEffect(() => releaseCountdownAudio, [releaseCountdownAudio]);
+
+  const closePicker = useCallback(() => {
+    releaseCountdownAudio();
+    setIsOpen(false);
+  }, [releaseCountdownAudio]);
 
   const setModeId = useCallback((modeId: string) => {
     updatePreferences((previous) => ({ ...previous, modeId }));
@@ -64,10 +117,12 @@ export function FirstPlayerProvider({ children }: { children: ReactNode }) {
     playerNames,
     openPicker,
     closePicker,
+    prepareCountdownAudio,
+    playCountdownTone,
     setModeId,
     setModeSetting,
     setPlayerNames,
-  }), [isOpen, preferences, playerNames, openPicker, closePicker, setModeId, setModeSetting]);
+  }), [isOpen, preferences, playerNames, openPicker, closePicker, prepareCountdownAudio, playCountdownTone, setModeId, setModeSetting]);
 
   return <FirstPlayerContext.Provider value={value}>{children}</FirstPlayerContext.Provider>;
 }
