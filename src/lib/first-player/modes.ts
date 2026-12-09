@@ -39,7 +39,7 @@ export const PLAYER_PICK_MODES: PlayerPickMode[] = [
         ],
       },
     ],
-    defaultSettings: { autoStartSeconds: "0", countdownSound: "off" },
+    defaultSettings: { autoStartSeconds: "0", pickerSounds: "off" },
   },
   {
     id: "name-shuffle",
@@ -70,7 +70,12 @@ export function getPlayerPickMode(modeId: string): PlayerPickMode {
 
 export function getModeSettings(preferences: FirstPlayerPreferences, modeId: string): Record<string, string> {
   const mode = getPlayerPickMode(modeId);
-  return { ...mode.defaultSettings, ...preferences.settings[mode.id] };
+  const savedSettings = preferences.settings[mode.id];
+  const settings = { ...mode.defaultSettings, ...savedSettings };
+  if (mode.id === "fingers" && savedSettings?.pickerSounds === undefined && savedSettings?.countdownSound === "on") {
+    settings.pickerSounds = "on";
+  }
+  return settings;
 }
 
 export function loadFirstPlayerPreferences(): FirstPlayerPreferences {

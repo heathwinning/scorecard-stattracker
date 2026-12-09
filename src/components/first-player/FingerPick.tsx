@@ -15,8 +15,11 @@ interface FingerTouch {
 const FINGER_COLORS = ["#f43f5e", "#f59e0b", "#10b981", "#3b82f6", "#8b5cf6", "#ec4899", "#14b8a6", "#f97316", "#06b6d4", "#84cc16"];
 const REVEAL_DELAY_MS = 550;
 
-export default function FingerPick({ autoStartSeconds, countdownSound }: { autoStartSeconds: number; countdownSound: boolean }) {
-  const { playCountdownTone } = useFirstPlayer();
+export default function FingerPick({ autoStartSeconds, soundsEnabled }: {
+  autoStartSeconds: number;
+  soundsEnabled: boolean;
+}) {
+  const { playCountdownTone, playPickSound } = useFirstPlayer();
   const [touches, setTouches] = useState<FingerTouch[]>([]);
   const [pick, setPick] = useState<{ winnerId: number; phase: "picking" | "picked" } | null>(null);
   const touchesRef = useRef(touches);
@@ -35,9 +38,12 @@ export default function FingerPick({ autoStartSeconds, countdownSound }: { autoS
 
   useEffect(() => {
     if (pick?.phase !== "picking") return;
-    const timer = setTimeout(() => setPick({ ...pick, phase: "picked" }), REVEAL_DELAY_MS);
+    const timer = setTimeout(() => {
+      setPick({ ...pick, phase: "picked" });
+      if (soundsEnabled) playPickSound();
+    }, REVEAL_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [pick]);
+  }, [pick, soundsEnabled, playPickSound]);
 
   const getPosition = (event: React.PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -82,7 +88,7 @@ export default function FingerPick({ autoStartSeconds, countdownSound }: { autoS
   const hint = isPicked
     ? "First player chosen"
     : isPicking
-      ? "Picking first player…"
+      ? ""
       : touchCount === 0
         ? "Everyone place a finger on the screen"
         : touchCount === 1
@@ -91,7 +97,7 @@ export default function FingerPick({ autoStartSeconds, countdownSound }: { autoS
 
   return (
     <div
-      className="relative flex-1 touch-none select-none overflow-hidden"
+      className="relative flex-1 touch-none select-none overflow-hidden [container-type:size]"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerRelease}
@@ -135,7 +141,7 @@ export default function FingerPick({ autoStartSeconds, countdownSound }: { autoS
         <PickCountdown
           key={`${touchKey}:${autoStartSeconds}`}
           seconds={autoStartSeconds}
-          onTick={countdownSound ? playCountdownTone : undefined}
+          onTick={soundsEnabled ? playCountdownTone : undefined}
           onFinish={startPick}
         />
       )}
@@ -185,8 +191,8 @@ function PickCountdown({ seconds, onTick, onFinish }: { seconds: number; onTick?
   }, [onFinish, seconds]);
 
   return (
-    <div className="pointer-events-none absolute inset-0 grid place-items-center">
-      <p role="timer" aria-label="Time until picking" className="text-[clamp(6rem,28vmin,14rem)] font-black tabular-nums leading-none text-amber-200 [text-shadow:0_2px_12px_#020617,0_0_3px_#020617]">
+    <div className="pointer-events-none absolute inset-0 grid grid-cols-1 grid-rows-1 place-items-center">
+      <p role="timer" aria-label="Time until picking" className="text-[min(135cqw,132cqh)] font-black tabular-nums leading-none text-amber-200 [text-shadow:0_3px_16px_#020617,0_0_6px_#020617]">
         {remaining}<span className="sr-only"> seconds</span>
       </p>
     </div>
